@@ -523,6 +523,7 @@ class ComputeConfig(BaseHummingConfig):
     use_f16_accum: bool = False
     use_batch_invariant: bool = False
     use_m_major_input_scale: bool = False
+    grouped_interleaved_rows: int = 0
     gemm_type: GemmType | None = None
 
     _cpp_extra_names: ClassVar[tuple[str, ...]] = (
@@ -540,6 +541,9 @@ class ComputeConfig(BaseHummingConfig):
         self.is_grouped_contiguous_gemm = self.gemm_type == GemmType.GROUPED_CONTIGUOUS
         self.is_grouped_masked_gemm = self.gemm_type == GemmType.GROUPED_MASKED
         self.is_grouped_gemm = self.is_grouped_contiguous_gemm or self.is_grouped_masked_gemm
+        if self.grouped_interleaved_rows:
+            assert self.grouped_interleaved_rows in (32, 40)
+            assert self.is_grouped_contiguous_gemm, "interleaved output requires grouped contiguous GEMM"
         if self.is_indexed_gemm:
             assert not self.use_m_major_input_scale, "indexed GEMM does not support m-major input scales"
 

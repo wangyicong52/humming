@@ -99,7 +99,8 @@ extern "C" __constant__ uint32_t SMEM_SIZE = sizeof(SharedStorageType);
 extern "C" __constant__ uint32_t OUTPUT_TILE_ROWS = SharedStorageType::kOutputTileRows;
 extern "C" __constant__ uint32_t OUTPUT_TILE_COLUMNS = SharedStorageType::kOutputTileColumns;
 extern "C" __constant__ uint32_t NUM_STREAM_K_LOCKS_PER_TILE = SharedStorageType::kNumStreamKLocksPerTile;
-extern "C" __constant__ uint32_t STREAM_K_MERGE_DIVISOR = stream_k_merge_divisor(LayerConfig::kSmVersion, TuningConfig::kUseTmaC);
+extern "C" __constant__ uint32_t STREAM_K_MERGE_DIVISOR =
+    stream_k_merge_divisor(LayerConfig::kSmVersion, TuningConfig::kUseTmaC);
 extern "C" __constant__ uint32_t SMEM_SIZE_A = 
     SharedStorageType::kNumStages * SharedStorageType::kStageSizeA * sizeof(int4);
 extern "C" __constant__ uint32_t SMEM_SIZE_B = 
@@ -623,6 +624,9 @@ class HummingKernel(KernelRuntime, LayerConfig, ComputeConfig, TuningConfig):
         if self.gemm_type is None and self.num_experts == 0:
             self.gemm_type = GemmType.DENSE
         assert self.gemm_type is not None, "gemm_type must be specify for MoE GEMM"
+        if self.grouped_interleaved_rows:
+            assert self.sm_version == 120 and self.num_experts > 0
+            assert not self.use_tma_c, "interleaved output requires vector stores"
 
         if self.is_tensor_input_scale:
             self.use_tma_as = False

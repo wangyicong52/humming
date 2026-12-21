@@ -44,6 +44,10 @@ private:
 
   static constexpr bool kIsIndexedGemm = Ctx::kIsIndexedGemm;
   static constexpr bool kIsGroupedGemm = Ctx::kIsGroupedGemm;
+  using ComputeConfig = typename Ctx::ComputeConfig;
+  static constexpr uint32_t kInterleavedRows = ComputeConfig::kGroupedInterleavedRows;
+  static constexpr bool kInterleaved = kInterleavedRows != 0;
+  static_assert(!kInterleaved || (Ctx::kIsGroupedContiguousGemm && !kUseTmaC && Ctx::kNumExperts > 0));
 
   static constexpr uint32_t kNumMathThreads = Ctx::kNumMathThreads;
   static constexpr uint32_t kOutputRows = SharedStorage::kOutputRows;
@@ -194,7 +198,16 @@ public:
         if (!valid_row || !valid_column) continue;
 
         int4 val = ctx.smem.reduce[smem_offset];
-        uint32_t gmem_offset = gmem_row * ((ProblemShape::N - PadShape::N) / 8) + gmem_col;
+        constexpr uint32_t kRowStride = (ProblemShape::N - PadShape::N) / 8;
+        uint32_t gmem_offset = gmem_row * kRowStride + gmem_col;
+        if constexpr (kInterleaved) {
+          uint32_t row = row_offset + gmem_row;
+          if (ctx.params.shape_m == kInterleavedRows * Ctx::kNumExperts) {
+            // Group-major packed row -> token-major WO-B row.
+            row = (row % kInterleavedRows) * Ctx::kNumExperts + row / kInterleavedRows;
+          }
+          gmem_offset = row * kRowStride + gmem_col;
+        }
         if (!kUseStreamK || slice_count == 1 || slice_id == 0) {
           gmem_ptr[gmem_offset] = val;
         } else if (kHasNativeAtomicAdd && slice_count > 3) {
@@ -285,7 +298,7 @@ public:
 
     if constexpr (!kUseTmaC) {
       uint32_t offset = n_block_id * (BlockShape::N * 2 / 16);
-      if constexpr (!kIsIndexedGemm) {
+      if constexpr (!kIsIndexedGemm && !kInterleaved) {
         constexpr uint32_t kShapeN = ProblemShape::N - PadShape::N;
         offset += MIN(row_offset, output_shape_m) * (kShapeN / 8);
       }
