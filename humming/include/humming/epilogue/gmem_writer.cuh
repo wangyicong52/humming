@@ -46,7 +46,8 @@ private:
   static constexpr bool kIsGroupedGemm = Ctx::kIsGroupedGemm;
   using ComputeConfig = typename Ctx::ComputeConfig;
   static constexpr uint32_t kInterleavedRows = ComputeConfig::kGroupedInterleavedRows;
-  static constexpr bool kInterleaved = kInterleavedRows != 0;
+  static constexpr bool kUniformOutput = ComputeConfig::kUseUniformGroupedOutput;
+  static constexpr bool kInterleaved = kUniformOutput || kInterleavedRows != 0;
   static_assert(!kInterleaved || (Ctx::kIsGroupedContiguousGemm && !kUseTmaC && Ctx::kNumExperts > 0));
 
   static constexpr uint32_t kNumMathThreads = Ctx::kNumMathThreads;
@@ -202,9 +203,10 @@ public:
         uint32_t gmem_offset = gmem_row * kRowStride + gmem_col;
         if constexpr (kInterleaved) {
           uint32_t row = row_offset + gmem_row;
-          if (ctx.params.shape_m == kInterleavedRows * Ctx::kNumExperts) {
+          const uint32_t rows = kUniformOutput ? ctx.params.shape_m / Ctx::kNumExperts : kInterleavedRows;
+          if (rows && ctx.params.shape_m == rows * Ctx::kNumExperts) {
             // Group-major packed row -> token-major WO-B row.
-            row = (row % kInterleavedRows) * Ctx::kNumExperts + row / kInterleavedRows;
+            row = (row % rows) * Ctx::kNumExperts + row / rows;
           }
           gmem_offset = row * kRowStride + gmem_col;
         }

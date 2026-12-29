@@ -278,6 +278,39 @@ def test_undocumented_weight_schema_compatibility(sm_version, a_dtype, monkeypat
 
 
 
+@pytest.mark.parametrize("precision", ["decode", "mxfp4", "mxfp4_interleaved"])
+def test_tk300_uniform_wo_a_output(precision):
+    """A signed column selector exposes incorrect group, token, or column order."""
+    from humming.tk300_projection import WO_A_GROUPS, WO_A_WEIGHT_SHAPE, GroupedProjection
+
+    if not torch.cuda.is_available() or torch.cuda.get_device_capability() != (12, 0):
+        pytest.skip("TK300 grouped WO-A requires SM120")
+    n, k = WO_A_WEIGHT_SHAPE
+    groups = WO_A_GROUPS
+    scales = torch.full((n, k // 32), 127, dtype=torch.uint8, device="cuda")
+    if precision == "decode":
+        weight = torch.zeros((n, k), dtype=torch.bfloat16, device="cuda")
+        weight[::2, 0] = 1
+        weight[1::2, 0] = -1
+        proj, tensors = GroupedProjection.prepare(weight.to(torch.float8_e4m3fn), scales)
+    else:
+        packed = torch.zeros((n, k // 2), dtype=torch.uint8, device="cuda")
+        packed[::2, 0] = 0x02  # E2M1 (+1, 0)
+        packed[1::2, 0] = 0x0A  # E2M1 (-1, 0)
+        proj, tensors = GroupedProjection.prepare_mxfp4(
+            packed, scales, interleaved_output=precision == "mxfp4_interleaved"
+        )
+
+    for rows in (0, 1, 32, 40, 41, 513):
+        x = torch.zeros((rows, groups, k), dtype=torch.bfloat16, device="cuda")
+        marker = (torch.arange(rows * groups, device="cuda").view(rows, groups) % 7 - 3).to(x.dtype)
+        x[:, :, 0] = marker
+        result = proj(x, tensors["weight"], tensors["weight_scale"], tensors.get("weight_scale_2"))
+        expected = torch.stack((marker, -marker), dim=-1).repeat(1, 1, n // (2 * groups))
+        assert result.is_contiguous()
+        torch.testing.assert_close(result, expected, rtol=0, atol=0)
+
+
 E2M1_VALUES = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6, -0.0, -0.5, -1, -1.5, -2, -3, -4, -6])
 # (case, expected weight_scale_2 type)
 E8M0_RANGE_CASES = [

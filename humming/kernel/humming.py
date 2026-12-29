@@ -148,6 +148,8 @@ class HummingKernel(KernelRuntime, LayerConfig, ComputeConfig, TuningConfig):
         self.use_umma_pipeline = self.mma_type == MmaType.UMMA
         if self.use_umma_pipeline:
             self.use_warp_spec = True
+        if self.use_uniform_grouped_output:
+            self.use_tma_c = False
         TuningConfig.__post_init__(self)
         if self.use_umma_pipeline:
             self.num_threads = 256 if self.use_umma_ss else 256 + 128 * self.umma_num_dequant_warpgroups
@@ -624,7 +626,7 @@ class HummingKernel(KernelRuntime, LayerConfig, ComputeConfig, TuningConfig):
         if self.gemm_type is None and self.num_experts == 0:
             self.gemm_type = GemmType.DENSE
         assert self.gemm_type is not None, "gemm_type must be specify for MoE GEMM"
-        if self.grouped_interleaved_rows:
+        if self.grouped_interleaved_rows or self.use_uniform_grouped_output:
             assert self.sm_version == 120 and self.num_experts > 0
             assert not self.use_tma_c, "interleaved output requires vector stores"
 
@@ -729,7 +731,10 @@ class HummingKernel(KernelRuntime, LayerConfig, ComputeConfig, TuningConfig):
             layer_config_obj.check_device(device_index)
             layer_obj["sm_version"] = layer_config_obj.sm_version
             if not tuning_obj:
-                tuning_obj = get_heuristics_config(layer_config_obj, **compute_obj, device=device_index)
+                schedule_args = compute_obj.copy()
+                schedule_args.pop("use_uniform_grouped_output", None)
+                schedule_args.pop("grouped_interleaved_rows", None)
+                tuning_obj = get_heuristics_config(layer_config_obj, **schedule_args, device=device_index)
         return layer_obj, compute_obj, tuning_obj
 
     @classmethod
